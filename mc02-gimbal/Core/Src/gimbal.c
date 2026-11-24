@@ -28,14 +28,6 @@ void gimbal_init(void)
         g_axis[i].zero = zdt_get_pos(g_axis[i].addr);
     }
 
-    /* 解除堵转/过热/过流保护
-     * 实测个别电机上电带锁，不发这条位置命令会被接受(02)但不执行 */
-    for (uint8_t i = 1; i <= 3; i++) {
-        zdt_clear_protect(g_axis[i].addr);
-        HAL_Delay(10);
-        zdt_poll();
-    }
-
 }
 
 float gimbal_get_deg(uint8_t axis)
@@ -69,9 +61,6 @@ void gimbal_goto_deg(uint8_t axis, float deg)
     
     int32_t pulses = (int32_t)(deg * ZDT_PULSES_PER_REV / 360.0f);
 
-    /* 解除保护：实测 2 号电机不解锁时命令被接受(02)但不执行 */
-    zdt_clear_protect(g_axis[axis].addr);
-    HAL_Delay(10);
     zdt_pos_setup(g_axis[axis].addr, 300, 250, ZDT_MODE_ABS);
     zdt_pos_move(g_axis[axis].addr, pulses);
 }
