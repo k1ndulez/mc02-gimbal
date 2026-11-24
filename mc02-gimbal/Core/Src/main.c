@@ -9,6 +9,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_zdt.h"
+#include "gimbal.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -26,7 +27,6 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
 
 /* USER CODE END PV */
 
@@ -85,27 +85,37 @@ int main(void)
   filter.FilterID2 = 0x00000000;
   HAL_FDCAN_ConfigFilter(&hfdcan1, &filter);
   HAL_FDCAN_Start(&hfdcan1);//启动can
+  zdt_enable(ZDT_YAW, 1);
+  zdt_enable(ZDT_R_PITCH, 1);
+  zdt_enable(ZDT_L_PITCH, 1);
+  HAL_Delay(50);
 
+
+  for (uint8_t i = 1; i <= 3; i++) 
+  {
+    zdt_clear_pos(g_axis[i].addr);    
+    HAL_Delay(10);
+    zdt_poll();
+  }
+
+  gimbal_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-    /* USER CODE END WHILE */
-  /* USER CODE BEGIN 3 */
     while (1)
 {
-    zdt_speed(ZDT_YAW, ZDT_DIR_FWD, 100, 200);   /* 正转 100 RPM */
-    HAL_Delay(10);
-    zdt_poll();
-    HAL_Delay(2000);
+    /* USER CODE END WHILE */
+  /* USER CODE BEGIN 3 */
+  zdt_poll();      /* 收应答 + Bus Off 恢复，主循环里常调用 */
 
-    zdt_speed(ZDT_YAW, ZDT_DIR_REV, 100, 200);   /* 反转 100 RPM */
-    HAL_Delay(10);
-    zdt_poll();
-    HAL_Delay(2000);
-}
-    
-  
+  /* 下一步在这里接：
+   *   - 串口命令解析（MaixCAM -> 云台）
+   *   - gimbal_set_pitch_roll(pitch, roll)
+   *   - gimbal_goto_deg(ZDT_YAW, deg)
+   */
+  HAL_Delay(5);
+  }
   /* USER CODE END 3 */
 }
 
