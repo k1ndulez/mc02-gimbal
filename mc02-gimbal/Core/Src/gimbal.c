@@ -61,7 +61,7 @@ void gimbal_goto_deg(uint8_t axis, float deg)
     
     int32_t pulses = (int32_t)(deg * ZDT_PULSES_PER_REV / 360.0f);
 
-    zdt_pos_setup(g_axis[axis].addr, 300, 250, ZDT_MODE_ABS);
+    zdt_pos_setup(g_axis[axis].addr, 500, 200, ZDT_MODE_ABS);
     zdt_pos_move(g_axis[axis].addr, pulses);
 }
 
