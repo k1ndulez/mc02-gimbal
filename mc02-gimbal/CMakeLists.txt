@@ -47,6 +47,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/can_zdt.c
     Core/Src/gimbal.c
     Core/Src/pid.c
+    Core/Src/comm.c
+    Core/Src/control.c
     # Add user sources here
 )
 

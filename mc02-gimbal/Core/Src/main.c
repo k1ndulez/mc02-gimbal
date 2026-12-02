@@ -10,9 +10,8 @@
 /* USER CODE BEGIN Includes */
 #include "can_zdt.h"
 #include "gimbal.h"
-#include <stdlib.h>
-#include <string.h>
-#include "pid.h"
+#include "comm.h"
+#include "control.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -21,8 +20,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define E_DEAD          0.03f       /* 误差死区 */
-#define E_TIMEOUT_MS    500         /* 视觉超时 */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -32,24 +29,6 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-volatile char     g_line[64] = {0};
-volatile uint8_t  g_len      = 0;
-volatile uint8_t  g_ready    = 0;
-volatile uint32_t g_last_rx  = 0;
-uint8_t           g_ch;
-
-volatile uint8_t  g_e_new   = 0;      /* 是否有新数据待计算 */
-float    g_ex      = 0.0f;
-float    g_ey      = 0.0f;
-
-pid_t pid_yaw   = { .kp = 45.0f, .ki = 0.0f, .kd = 1.5f,
-                    .dir = -1.0f, .lim = 150.0f, .acc_lim = 110.0f };
-pid_t pid_pitch = { .kp = 30.0f, .ki = 20.0f, .kd = 1.0f,
-                    .dir = -1.0f, .lim = 45.0f, .acc_lim = 27.0f };
-
-uint32_t g_last_ctrl = 0;
-
-volatile uint32_t g_e_tick = 0;       /* 上次收到视觉误差的时刻 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -60,44 +39,6 @@ static void MPU_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
-{
-  if (huart->Instance == USART1) 
-  {
-  if (g_ch == '\n' || g_ch == '\r') 
-      {
-        if (g_len > 0) {
-            g_line[g_len] = '\0';      
-            g_ready = 1;               /* 告诉主循环：有一行可以解析了 */
-        }
-      g_len = 0;
-      }
-    else 
-    {
-      if (g_len < sizeof(g_line) - 1) 
-      {
-      g_line[g_len++] = g_ch; 
-      }
-      else 
-      {
-      g_len = 0;
-      }
-    }
-  g_last_rx = HAL_GetTick();
-  HAL_UART_Receive_IT(&huart1, &g_ch, 1);
-  }
-}
-
-/* 串口错误回调：HAL 检测到 ORE/FE 等错误后会停止接收，
- * 必须在这里清标志并重新挂接收，否则之后一个字节都收不到 */
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
-  if (huart->Instance == USART1)
-  {
-    __HAL_UART_CLEAR_FLAG(huart, UART_CLEAR_OREF | UART_CLEAR_FEF);
-    HAL_UART_Receive_IT(&huart1, &g_ch, 1);
-  }
-}
 /* USER CODE END 0 */
 /**
   * @brief  The application entry point.
@@ -158,51 +99,25 @@ int main(void)
   }
 
   gimbal_init();
-  HAL_UART_Receive_IT(&huart1, &g_ch, 1);
+  comm_init();
+  control_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
     while (1)
-{
+  {
     /* USER CODE END WHILE */
   /* USER CODE BEGIN 3 */
-  zdt_poll();
- 
-
-  if (g_ready)
-  {
-    g_ready = 0;
-    if (g_line[0] == 'E' && g_line[1] == ',')
-    {
-    char *s = (char*)&g_line[2];       
-    float ex = atof(s);                
-    char *c = strchr(s, ',');          
-    float ey = c ? atof(c + 1) : 0.0f; 
-  
-    uint32_t now = HAL_GetTick();
-    float dt = (now - g_last_ctrl) / 1000.0f;
-    if (dt <= 0.0f || dt > 0.2f) dt = 0.033f;
-    g_last_ctrl = now;
-
-    if (fabsf(ex) > E_DEAD)
-        gimbal_goto_deg(ZDT_YAW, pid_update(&pid_yaw, ex, dt));
-
-    if (fabsf(ey) > E_DEAD)
-        gimbal_set_pitch_roll(pid_update(&pid_pitch, ey, dt), 0.0f);
-    g_e_tick = now;
-    }
-  }
-  if (g_e_tick && (HAL_GetTick() - g_e_tick > E_TIMEOUT_MS))//超时
-  {
-      g_e_tick = 0;
-      pid_yaw.acc   = 0.0f;   
-      pid_pitch.acc = 0.0f;
-      pid_yaw.prev  = 0.0f;     
-      pid_pitch.prev = 0.0f;
-  }
-  HAL_Delay(5);
-  }
+    char line[64];
+    if (comm_read_line(line, sizeof(line)))
+        control_handle_line(line);
+        
+    control_tick(HAL_GetTick());
+    
+    zdt_poll();
+    HAL_Delay(5);
+  } 
   /* USER CODE END 3 */
 }
 
