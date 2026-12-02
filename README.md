@@ -10,10 +10,12 @@
 | 阶段 | 状态 |
 |---|---|
 | 硬件方案（选型 / 电源 / 接线） | ✅ 已定稿，有机器校验 |
-| 固件（脉冲生成 / 三轴联动） | ⬜ 未开始 |
-| CAN 总线控制 | ⬜ 预留 |
-| 视觉接入（MaixCAM Pro / K230） | ⬜ 选型未定 |
-| 整机联调 | ⬜ 未开始 |
+| CAN 总线控制（FDCAN1 + ZDT X42） | ✅ 三轴使能 / 位置模式 / 差动逆解已通（2026-11-24 实测） |
+| 视觉接入（MaixCAM Pro，YOLOv8-pose） | ✅ USART1 打通，双轴卡尔曼输出 `ex/ey/vx/vy` |
+| 固件控制环（误差 → PID → 角度） | 🟡 方位轴能跟手（滞后明显）；俯仰方向待上机验证 |
+| 固件模块化（`comm` / `control` 分层） | ✅ 已完成（2026-12-02），`main` 只剩 8 行主循环 |
+| 在线调参 / 阶跃录制 | ⬜ 方案已定，未落地 |
+| 整机联调（装配后） | ⬜ 未开始 |
 
 ## 硬件
 
@@ -22,20 +24,20 @@
 | 主控 | 达妙 DM-MC02（STM32H723VGT6，Cortex-M7 550MHz，3× CANFD） |
 | 执行器 | 3× ZDT X42S 闭环步进（1.8°，16 细分，3200 脉冲/圈） |
 | 电源 | 24V 10A + 自制 24V 分电板（1 入 5 出，主保险 10A） |
-| 控制方式 | 脉冲 + 方向为主，CAN3 备用汇流 |
-| 视觉 | MaixCAM Pro 或 K230（串口接 USART1） |
+| 控制方式 | CAN（FDCAN1，经典帧，扩展 ID，1 Mbps） |
+| 视觉 | MaixCAM Pro（SG2002，YOLOv8-pose），USART1 115200 8N1 |
 
 ## 引脚速查
 
-| 轴 | STEP | DIR | 定时器 |
-|---|---|---|---|
-| 方位轴（文档中 `base`） | `PE13` | `PD10` | TIM1_CH3 |
-| 俯仰轴（`joint1`） | `PE8` | `PE14` | TIM1_CH4 |
-| 横滚轴（`joint2`） | `PA0` | `PD14` | TIM2_CH1 |
-| 三轴 | `COM`/`En` 并接扩展口 #8 的 **3.3V** | — | 共阳光耦 |
+| 功能 | 引脚 / 接口 |
+|---|---|
+| USART1（视觉 / 调试） | `PA9` TX、`PA10` RX，板上 3P 排针（含 GND） |
+| FDCAN1（控制三轴） | 板载 CAN1 接口：CAN_H / CAN_L / GND（两端 120Ω） |
+| CAN 收发器 5V 使能 | `PC15` 输出高 |
+| X42 `COM` / `En` | 扩展口 #8 的 **3.3V**（共阳光耦） |
 
-> 为什么 STEP 要分在 TIM1 和 TIM2：`PA0`(TIM2_CH1) 与 `PA2`(TIM2_CH3) 同源，
-> 共享 ARR 只能跑同一频率；分开才能三轴独立调速。
+> 早期方案是 STEP/DIR 脉冲（TIM1/TIM2），已改为 CAN 控制；旧的 STEP/DIR 引脚映射不再使用。
+> 完整接线（电源树 / 端子 / 信号 / 自检）见 `docs/hardware/` 和 `docs/交接文档.md`。
 
 ## 三条硬约束
 
@@ -43,9 +45,25 @@
 2. **`V+`/`Gnd` 禁止杜邦线**。电源走 2P 端子（或 XH2.54 / 焊接），杜邦只走信号。
 3. **24V 只在分电板熔断**。主保险 10A，X42 三路各 3A，MC02 1.5A，备用 2A。
 
+## 固件结构
+
+```text
+mc02-gimbal/Core/Src/
+  main.c       初始化 + 8 行主循环
+  comm.c       USART1 收行（只做传输，不懂协议）
+  control.c    认 E 帧 → 死区 → PID → 下发角度（含 500ms 断流超时）
+  pid.c        通用 PID（纯算法，可脱离硬件单测）
+  gimbal.c     角度换算、软限位、差动逆解 pitch/roll
+  can_zdt.c    ZDT X42 CAN 驱动（收发队列、Bus Off 恢复、位置应答）
+```
+
 ## 目录
 
 ```text
+docs/
+  交接文档.md                        项目交接：目标 / 接线 / 协议 / 参数 / 已知问题
+  CAN差动调试记录-2026-11-24.md      差动联调全过程（含走过的弯路）
+  下一步-mode1绝对位置.md            切绝对位置模式的记录
 docs/hardware/
   MC02+3xX42+24V分电板-接线表.md    完整接线表（电源树 / 端子 / 信号 / 自检 / BOM）
   MC02+3xX42+24V分电板-接线图.png   一页速查图
@@ -54,7 +72,17 @@ docs/hardware/
   make_wiring_diagram.py            重新生成速查图
 ```
 
-## 怎么用
+## 编译与烧录
+
+```bash
+# 编译（Windows 上 cmake / ninja / Programmer 不在 PATH，用 STM32Cube 安装目录里的全路径）
+cmake --build build/Debug
+
+# 烧录
+STM32_Programmer_CLI -c port=SWD -w build/Debug/mc02-gimbal.elf -v -rst
+```
+
+## 怎么用（接线表自检）
 
 在仓库根目录运行：
 
